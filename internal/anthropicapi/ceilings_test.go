@@ -5,6 +5,8 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/enterpilot/gomodel/internal/core"
 )
 
 func TestWithinCeilings(t *testing.T) {
@@ -124,4 +126,101 @@ func TestWithinCeilings(t *testing.T) {
 			assert.False(t, again, "a lowered request is within the ceilings")
 		})
 	}
+}
+
+func TestWithinCeilingsCapDefaultReasoningEffort(t *testing.T) {
+	req := &MessagesRequest{MaxTokens: 4096}
+
+	// Disabled by default: omitted thinking/effort stays omitted.
+	got, changed := WithinCeilingsWithOptions(req, "low", 0, false, true, false)
+	assert.False(t, changed)
+	assert.Same(t, req, got)
+
+	// Enabled on default-on model with low ceiling caps implicit default thinking.
+	got, changed = WithinCeilingsWithOptions(req, "low", 0, false, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
+
+	// Enabled on default-on model with none ceiling disables thinking.
+	got, changed = WithinCeilingsWithOptions(req, "none", 0, false, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "disabled"}, got.Thinking)
+	assert.Nil(t, got.OutputConfig)
+
+	// Enabled on always-on model with none ceiling clamps to adaptive low.
+	got, changed = WithinCeilingsWithOptions(req, "none", 0, true, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
+
+	// Default-on model with explicit output_config.effort and no thinking block
+	// still gets thinking disabled under a none ceiling.
+	withEffort := &MessagesRequest{MaxTokens: 4096, OutputConfig: &OutputConfig{Effort: "high"}}
+	got, changed = WithinCeilingsWithOptions(withEffort, "none", 0, false, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "disabled"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
+
+	// Always-on model with custom MinPositiveEffort uses that minimum.
+	got, changed = WithinCeilingsForModel(req, "none", 0, NativeCeilingOptions{
+		AlwaysThinks:      true,
+		DefaultThinks:     true,
+		CapDefault:        true,
+		MinPositiveEffort: "medium",
+	})
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "medium"}, got.OutputConfig)
+
+	// Declared DefaultEffort: "max" is capped under a "high" ceiling.
+	got, changed = WithinCeilingsForModel(req, "high", 0, NativeCeilingOptions{
+		DefaultThinks: true,
+		CapDefault:    true,
+		DefaultEffort: "max",
+	})
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "high"}, got.OutputConfig)
+
+	// Budget-style default-on model constructs enabled thinking with budget_tokens.
+	got, changed = WithinCeilingsForModel(&MessagesRequest{MaxTokens: 2048}, "low", 0, NativeCeilingOptions{
+		DefaultThinks:  true,
+		CapDefault:     true,
+		UseBudgetStyle: true,
+	})
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "enabled", BudgetTokens: 1024}, got.Thinking)
+	assert.Nil(t, got.OutputConfig)
+
+	// Budget-style always-on model under a none ceiling stays budget-enabled on
+	// both passes (idempotent for lowerMessagesBody verification) and never emits
+	// disabled thinking when max_tokens <= 1024.
+	budgetAlwaysOpts := NativeCeilingOptions{
+		AlwaysThinks:   true,
+		DefaultThinks:  true,
+		CapDefault:     true,
+		UseBudgetStyle: true,
+	}
+	got, changed = WithinCeilingsForModel(&MessagesRequest{MaxTokens: 4096}, "none", 0, budgetAlwaysOpts)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "enabled", BudgetTokens: 1024}, got.Thinking)
+	_, changedAgain := WithinCeilingsForModel(got, "none", 0, budgetAlwaysOpts)
+	assert.False(t, changedAgain)
+
+	gotSmall, changedSmall := WithinCeilingsForModel(&MessagesRequest{MaxTokens: 1024}, "none", 0, budgetAlwaysOpts)
+	assert.True(t, changedSmall)
+	assert.Equal(t, &Thinking{Type: "enabled", BudgetTokens: 1024}, gotSmall.Thinking)
+
+	// Adaptive model with gapped AcceptedEfforts ([low, high]) under a medium
+	// ceiling steps down to low rather than forwarding unsupported medium.
+	got, changed = WithinCeilingsForModel(&MessagesRequest{MaxTokens: 4096}, "medium", 0, NativeCeilingOptions{
+		DefaultThinks:   true,
+		CapDefault:      true,
+		DefaultEffort:   "high",
+		AcceptedEfforts: core.EffortBitsetOf("low", "high"),
+	})
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
 }
