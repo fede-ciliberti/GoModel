@@ -37,10 +37,16 @@ that matches, in this order:
    current-turn request parameters and response payloads. This is the ADR-0002
    forward-compatibility promise and is how clients reach provider-native
    extras (for example OpenRouter routing preferences) without waiting for a
-   GoModel release. Replayed multi-turn history items (`messages` assistant/tool
-   replay state and `/v1/responses` `input` history items) are carved out of
-   blind Rule 1 forwarding whenever they carry vendor-bound or output-only
-   replay members — see ADR-0019.
+   GoModel release. Two cases are carved out of blind Rule 1 forwarding:
+   - Duplicate JSON object members and re-cased / `unicode.SimpleFold` shadows
+     of known schema fields (such as `MAX_TOKENS` or `\u017ftream`) are not
+     unknown extensions; under [ADR-0020](0020-json-member-uniqueness-and-casing.md)
+     (rollout tracked there), inbound requests carrying them must be rejected
+     with a descriptive `400` rather than forwarded.
+   - Replayed multi-turn history items (`messages` assistant/tool replay state
+     and `/v1/responses` `input` history items) carrying vendor-bound or
+     output-only replay members are sanitized for the target route — see
+     [ADR-0019](0019-multi-turn-replay-and-failover.md).
 2. **Known, and the target accepts it.** Forward as-is.
 3. **Known, and the target needs a different shape.** Translate. The client
    asked for something the provider can do; only the spelling differs.
@@ -73,12 +79,15 @@ The ladder applies to translated paths only: `/v1/*` and the Anthropic
 Messages ingress, where the client speaks the gateway's dialect and the
 gateway promises to adapt it.
 
-Passthrough routes (`/p/{provider}/...`) are exempt. The client speaks the
-provider's dialect and chose the provider by name, so the body reaches the
-provider byte for byte. The gateway substitutes credentials and records audit
-and usage, and it does not edit the body. The reverse also holds: a translated
-endpoint must not be served with passthrough semantics, because every gateway
-invariant then has to be re-implemented on the shortcut.
+Passthrough routes (`/p/{provider}/...`) are exempt from field translation. The
+client speaks the provider's dialect and chose the provider by name, so once a
+JSON body satisfies ingress member-uniqueness validation
+([ADR-0020](0020-json-member-uniqueness-and-casing.md), expanding today's
+duplicate-`model` check to full ADR-0020 uniqueness), it reaches the provider
+byte for byte. The gateway substitutes credentials and records audit and usage,
+and it does not edit the body. The reverse also holds: a translated endpoint
+must not be served with passthrough semantics, because every gateway invariant
+then has to be re-implemented on the shortcut.
 
 ### Where the rules live
 

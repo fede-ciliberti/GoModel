@@ -8,6 +8,6 @@ This opens a private advisory only the maintainers can see, and lets us develop
 and review a fix in a private fork before anything is disclosed.
 
 Alternatively, you can email `abuse (#) enterpilot.io`, or reach
-SantiagoDePL#0353 via GoModel's Discord server.
+`santiagodepolonia` via GoModel's Discord server.
 
 Please do not open a public issue for a security report.

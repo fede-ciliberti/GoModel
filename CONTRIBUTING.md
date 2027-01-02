@@ -53,13 +53,13 @@ live-reload development, run the gateway on :8080 and `npm run dev` in
 `web/dashboard/` (the Vite dev server proxies `/admin` and `/v1` API calls to
 the gateway).
 
-## Submitting a New Provider
+## Submitting a Provider or Integration
 
-If you are submitting your own or a niche provider for built-in support:
+If you are affiliated with the provider, MCP server, or tool being integrated with GoModel, we treat the contribution as a self-promoting PR and expect:
 
-1. **Provider docs**: Publish a GoModel integration guide on your provider's official website/documentation with a link to https://gomodel.enterpilot.io, and include that page's URL in the PR description as proof.
-2. **End-to-end testing**: Test against the live provider API (non-streaming, streaming, and error handling) in addition to automated tests, and note what you verified in the PR.
-3. (Optionally) **Test API key**: I encourage you to share a test API key with a small balance or credit limit privately via Discord (`SantiagoDePL`) or the contact form on https://gomodel.enterpilot.io so we don't have to register on every platform and can plug it into our E2E testing routine. Never put API keys in the PR or commits.
+1. **Integration docs**: Publish a separate, indexable GoModel integration page on your official website/documentation with a backlink to https://gomodel.enterpilot.io, and include its URL in the PR description or comment.
+2. **End-to-end testing**: For providers and live integrations, test against the live API (non-streaming, streaming, and error handling where applicable) in addition to automated tests, and note what you verified in the PR.
+3. **Test API key (optional)**: For providers, feel free to share a test API key with a small balance or credit limit privately via Discord (`santiagodepolonia`) or the contact form on https://gomodel.enterpilot.io for our E2E testing routine. Never put API keys in PRs or commits.
 
 ## Questions
 
@@ -67,7 +67,7 @@ For questions, ideas, or general discussion, please use GitHub Discussions:
 
 https://github.com/ENTERPILOT/GoModel/discussions
 
-You can also reach out on Discord. If something is urgent, feel free to ping me: `SantiagoDePL`.
+You can also reach out on Discord. If something is urgent, feel free to ping me: `santiagodepolonia`.
 
 ## License
 

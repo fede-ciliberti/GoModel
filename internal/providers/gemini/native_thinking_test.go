@@ -16,8 +16,10 @@ func TestThinkingConfigForEffort(t *testing.T) {
 		want   map[string]any
 	}{
 		{name: "2.5 none disables thinking", model: "gemini-2.5-flash", effort: "none", want: map[string]any{"thinkingBudget": 0}},
+		{name: "2.5 pro none uses minimum positive budget", model: "gemini-2.5-pro", effort: "none", want: map[string]any{"thinkingBudget": 128}},
 		{name: "2.5 minimal uses budget", model: "gemini-2.5-flash", effort: "minimal", want: map[string]any{"thinkingBudget": 1024}},
 		{name: "2.5 high uses budget", model: "gemini-2.5-pro", effort: "high", want: map[string]any{"thinkingBudget": 24576}},
+		{name: "2.5 max uses maximum budget", model: "gemini-2.5-pro", effort: "max", want: map[string]any{"thinkingBudget": 24576}},
 		{name: "2.5 xhigh uses the high budget", model: "gemini-2.5-flash", effort: "xhigh", want: map[string]any{"thinkingBudget": 24576}},
 		{name: "2.5 unknown effort is dropped", model: "gemini-2.5-flash", effort: "ultra", want: nil},
 		{name: "3 flash keeps minimal", model: "gemini-3-flash-preview", effort: "minimal", want: map[string]any{"thinkingLevel": "minimal"}},
@@ -157,4 +159,35 @@ func TestGeminiGenerationConfig_NonStringFlatEffortIsIgnored(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &req))
 
 	require.Nil(t, geminiGenerationConfig(&req))
+}
+
+func TestGeminiGenerationConfig_SamplingFollowsMergedThinkingConfig(t *testing.T) {
+	meta := &core.ModelMetadata{
+		Behavior: &core.ModelBehavior{
+			ThinkingMode:           "default_on",
+			ThinkingStyle:          "budget",
+			DefaultReasoningEffort: "medium",
+			ReasoningEfforts:       []string{"none", "low", "medium", "high"},
+			Sampling:               "when_reasoning_off",
+		},
+	}
+	ctx := core.WithModelMetadata(t.Context(), "gemini", "custom-budget-gemini", meta)
+
+	// Explicit thinking_budget: 0 turns thinking off, so temperature is kept.
+	var budgetOff core.ChatRequest
+	require.NoError(t, json.Unmarshal([]byte(
+		`{"model":"custom-budget-gemini","messages":[{"role":"user","content":"hi"}],"temperature":0.2,"extra_body":{"google":{"thinking_config":{"thinking_budget":0}}}}`,
+	), &budgetOff))
+	cfgOff := geminiGenerationConfigWithContext(ctx, &budgetOff)
+	require.NotNil(t, cfgOff)
+	require.Equal(t, 0.2, cfgOff["temperature"])
+
+	// Effort "none" overridden by explicit thinking_budget: 1024 leaves thinking active, so temperature is dropped.
+	var budgetOn core.ChatRequest
+	require.NoError(t, json.Unmarshal([]byte(
+		`{"model":"custom-budget-gemini","messages":[{"role":"user","content":"hi"}],"temperature":0.2,"reasoning":{"effort":"none"},"extra_body":{"google":{"thinking_config":{"thinking_budget":1024}}}}`,
+	), &budgetOn))
+	cfgOn := geminiGenerationConfigWithContext(ctx, &budgetOn)
+	require.NotNil(t, cfgOn)
+	require.Nil(t, cfgOn["temperature"])
 }

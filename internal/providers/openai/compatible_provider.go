@@ -27,16 +27,18 @@ type CompatibleProviderConfig struct {
 	// HTTPClient overrides the shared default client while retaining the
 	// factory-provided retry, circuit-breaker, and observability settings.
 	// Providers use this for transport-level concerns such as request signing.
-	HTTPClient     *http.Client
-	SetHeaders     func(*http.Request, string)
-	RequestMutator RequestMutator
+	HTTPClient            *http.Client
+	SetHeaders            func(*http.Request, string)
+	RequestMutator        RequestMutator
+	RequestMutatorContext func(context.Context, *llmclient.Request)
 	// AdaptChatRequest rewrites the typed chat request before provider
 	// dispatch on ChatCompletion and StreamChatCompletion. Providers use it
 	// for parameter quirks (e.g. remapping reasoning effort levels) instead
 	// of overriding the chat methods, so Responses-via-chat translation picks
 	// the adaptation up automatically. It must not mutate its argument;
 	// return a shallow copy when changes are needed.
-	AdaptChatRequest func(*core.ChatRequest) (*core.ChatRequest, error)
+	AdaptChatRequest        func(*core.ChatRequest) (*core.ChatRequest, error)
+	AdaptChatRequestContext func(context.Context, *core.ChatRequest) (*core.ChatRequest, error)
 	// ChatRequestHeaders returns extra per-request HTTP headers for
 	// ChatCompletion and StreamChatCompletion, derived from the request
 	// context and body (e.g. conversation affinity headers). Nil results are
@@ -100,13 +102,15 @@ type CompatibleProvider struct {
 	// configured instance name when the factory supplied one (so two
 	// instances of one type stay distinguishable), the provider type
 	// otherwise.
-	providerName       string
-	requestMutator     RequestMutator
-	adaptChatRequest   func(*core.ChatRequest) (*core.ChatRequest, error)
-	chatRequestHeaders func(context.Context, *core.ChatRequest) http.Header
+	providerName            string
+	requestMutator          RequestMutator
+	requestMutatorContext   func(context.Context, *llmclient.Request)
+	adaptChatRequest        func(*core.ChatRequest) (*core.ChatRequest, error)
+	adaptChatRequestContext func(context.Context, *core.ChatRequest) (*core.ChatRequest, error)
+	chatRequestHeaders      func(context.Context, *core.ChatRequest) http.Header
 	// responsesRequestHeaders mirrors chatRequestHeaders for the native
 	// Responses API endpoints.
-	responsesRequestHeaders     func(context.Context, *core.ResponsesRequest) http.Header
+	responsesRequestHeaders func(context.Context, *core.ResponsesRequest) http.Header
 	normalizeChatResponse       func([]byte) []byte
 	forwardAllowedTools         bool
 	alwaysSanitizeMoonshotTools bool
@@ -118,7 +122,9 @@ func NewCompatibleProvider(apiKey string, opts providers.ProviderOptions, cfg Co
 		keys:                        opts.Keyring(apiKey),
 		providerName:                opts.ClientName(cfg.ProviderName),
 		requestMutator:              cfg.RequestMutator,
+		requestMutatorContext:       cfg.RequestMutatorContext,
 		adaptChatRequest:            cfg.AdaptChatRequest,
+		adaptChatRequestContext:     cfg.AdaptChatRequestContext,
 		chatRequestHeaders:          cfg.ChatRequestHeaders,
 		responsesRequestHeaders:     cfg.ResponsesRequestHeaders,
 		normalizeChatResponse:       cfg.NormalizeChatResponse,
@@ -198,15 +204,22 @@ func (p *CompatibleProvider) SetRequestMutator(mutator RequestMutator) {
 	p.requestMutator = mutator
 }
 
-func (p *CompatibleProvider) prepareRequest(req llmclient.Request) llmclient.Request {
+func (p *CompatibleProvider) prepareRequestWithContext(ctx context.Context, req llmclient.Request) llmclient.Request {
+	if p.requestMutatorContext != nil {
+		p.requestMutatorContext(ctx, &req)
+	}
 	if p.requestMutator != nil {
 		p.requestMutator(&req)
 	}
 	return req
 }
 
+func (p *CompatibleProvider) prepareRequest(req llmclient.Request) llmclient.Request {
+	return p.prepareRequestWithContext(context.Background(), req)
+}
+
 func (p *CompatibleProvider) Do(ctx context.Context, req llmclient.Request, result any) error {
-	return p.client.Do(ctx, p.prepareRequest(req), result)
+	return p.client.Do(ctx, p.prepareRequestWithContext(ctx, req), result)
 }
 
 func (p *CompatibleProvider) doModelRequest(ctx context.Context, req llmclient.Request, result any, responseModel *string) error {
@@ -225,7 +238,7 @@ func (p *CompatibleProvider) ChatCompletion(ctx context.Context, req *core.ChatR
 	if err != nil {
 		return nil, err
 	}
-	body, err := chatRequestBody(adapted)
+	body, err := chatRequestBodyWithContext(ctx, adapted)
 	if err != nil {
 		return nil, err
 	}
@@ -272,11 +285,11 @@ func (p *CompatibleProvider) StreamChatCompletion(ctx context.Context, req *core
 		return nil, err
 	}
 	streamReq := adapted.WithStreaming()
-	body, err := chatRequestBody(streamReq)
+	body, err := chatRequestBodyWithContext(ctx, streamReq)
 	if err != nil {
 		return nil, err
 	}
-	stream, err := p.client.DoStream(ctx, p.prepareRequest(llmclient.Request{
+	stream, err := p.client.DoStream(ctx, p.prepareRequestWithContext(ctx, llmclient.Request{
 		Method:    http.MethodPost,
 		Endpoint:  "/chat/completions",
 		Operation: llmclient.OperationChat,
@@ -294,8 +307,15 @@ func (p *CompatibleProvider) StreamChatCompletion(ctx context.Context, req *core
 	return providers.EnsureChatCompletionSSE(stream), nil
 }
 
+func (p *CompatibleProvider) runAdaptChatHook(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
+	if p.adaptChatRequestContext != nil {
+		return p.adaptChatRequestContext(ctx, req)
+	}
+	return p.adaptChatRequest(req)
+}
+
 func (p *CompatibleProvider) adaptedChatRequest(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
-	if p.adaptChatRequest != nil {
+	if p.adaptChatRequestContext != nil || p.adaptChatRequest != nil {
 		adapted, err := p.adaptWithinEffortCeiling(ctx, req)
 		if err != nil {
 			return nil, err
@@ -325,26 +345,31 @@ func (p *CompatibleProvider) adaptedChatRequest(ctx context.Context, req *core.C
 // caller's policy: a hook that rounds the gateway's level up to one its model
 // takes gets the request again with a lower effort (see
 // providers.ChatWithinEffortCeiling). The hook runs once for a request under
-// no ceiling or within it.
+// no ceiling or within it, and reuses the last probed result when lowered.
 func (p *CompatibleProvider) adaptWithinEffortCeiling(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
-	adapted, err := p.adaptChatRequest(req)
+	adapted, err := p.runAdaptChatHook(ctx, req)
 	if err != nil {
 		return nil, err
 	}
+	var lastCandidate, lastAdapted *core.ChatRequest
 	lowered := providers.ChatWithinEffortCeiling(ctx, req, func(candidate *core.ChatRequest) string {
 		if candidate == req {
 			return providers.SentEffort(adapted)
 		}
-		probe, err := p.adaptChatRequest(candidate)
+		probe, err := p.runAdaptChatHook(ctx, candidate)
 		if err != nil {
 			return ""
 		}
+		lastCandidate, lastAdapted = candidate, probe
 		return providers.SentEffort(probe)
 	})
 	if lowered == req {
 		return adapted, nil
 	}
-	return p.adaptChatRequest(lowered)
+	if lowered == lastCandidate && lastAdapted != nil {
+		return lastAdapted, nil
+	}
+	return p.runAdaptChatHook(ctx, lowered)
 }
 
 // narrowAllowedTools rewrites an allowed_tools tool_choice for an upstream not
@@ -530,7 +555,7 @@ func (p *CompatibleProvider) streamResponsesOnce(ctx context.Context, req *core.
 		return nil, err
 	}
 	streamReq := adapted.WithStreaming()
-	stream, err := p.client.DoStream(ctx, p.prepareRequest(llmclient.Request{
+	stream, err := p.client.DoStream(ctx, p.prepareRequestWithContext(ctx, llmclient.Request{
 		Method:    http.MethodPost,
 		Endpoint:  "/responses",
 		Operation: llmclient.OperationChat,
@@ -698,7 +723,7 @@ func (p *CompatibleProvider) Passthrough(ctx context.Context, req *core.Passthro
 		return nil, core.NewInvalidRequestError("passthrough request is required", nil)
 	}
 
-	resp, err := p.client.DoPassthrough(ctx, p.prepareRequest(llmclient.Request{
+	resp, err := p.client.DoPassthrough(ctx, p.prepareRequestWithContext(ctx, llmclient.Request{
 		Method:          req.Method,
 		Endpoint:        providers.PassthroughEndpoint(req.Endpoint),
 		Operation:       req.Operation,

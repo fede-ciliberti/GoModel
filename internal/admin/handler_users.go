@@ -23,11 +23,12 @@ type userNodeResponse struct {
 	// AllowedModels is the node's own allowlist; empty means it does not
 	// restrict models itself.
 	AllowedModels []string `json:"allowed_models"`
-	// DefaultModel, MaxReasoningEffort, and MaxOutputTokens are the node's
-	// own request policy; empty and zero mean the node sets none.
-	DefaultModel       string `json:"default_model,omitempty"`
-	MaxReasoningEffort string `json:"max_reasoning_effort,omitempty"`
-	MaxOutputTokens    int    `json:"max_output_tokens,omitempty"`
+	// DefaultModel, MaxReasoningEffort, CapDefaultReasoningEffort, and MaxOutputTokens are the node's
+	// own request policy; empty, false, and zero mean the node sets none.
+	DefaultModel              string `json:"default_model,omitempty"`
+	MaxReasoningEffort        string `json:"max_reasoning_effort,omitempty"`
+	CapDefaultReasoningEffort bool   `json:"cap_default_reasoning_effort,omitempty"`
+	MaxOutputTokens           int    `json:"max_output_tokens,omitempty"`
 	// RequestPolicy is the request policy in force on this path once its
 	// own and every ancestor's are combined, with the path each value comes
 	// from. Nil when no path sets any.
@@ -71,16 +72,17 @@ type upsertUserRequest struct {
 	// DefaultModel serves chat, Responses and Messages requests under the
 	// path that name neither a model nor a provider.
 	DefaultModel *string `json:"default_model,omitempty"`
-	// MaxReasoningEffort and MaxOutputTokens cap what requests under the
+	// MaxReasoningEffort, CapDefaultReasoningEffort, and MaxOutputTokens cap what requests under the
 	// path may send upstream, batches and /p/ passthrough excepted.
 	//
-	// These three are the node's request policy. A PUT replaces the
+	// Together with DefaultModel, these four are the node's request policy. A PUT replaces the
 	// allowlist and the description, but keeps a request policy field the
 	// body leaves out or sets to null: a client that does not know the
 	// field, such as a script written before it existed, must not lift a
-	// ceiling by saving the node. An empty string or 0 clears the field.
-	MaxReasoningEffort *string `json:"max_reasoning_effort,omitempty"`
-	MaxOutputTokens    *int    `json:"max_output_tokens,omitempty"`
+	// ceiling by saving the node. An empty string, false, or 0 clears the field.
+	MaxReasoningEffort        *string `json:"max_reasoning_effort,omitempty"`
+	CapDefaultReasoningEffort *bool   `json:"cap_default_reasoning_effort,omitempty"`
+	MaxOutputTokens           *int    `json:"max_output_tokens,omitempty"`
 	// APIAccess limits the endpoints requests under the path may call. It
 	// is kept like a request policy field when the body leaves it out; an
 	// empty list clears it.
@@ -124,13 +126,14 @@ func (h *Handler) UpsertUser(c *echo.Context) error {
 	// replaces. A path without a row keeps nothing.
 	stored, _ := h.users.Get(req.UserPath)
 	if _, err := h.users.Upsert(c.Request().Context(), users.User{
-		UserPath:           req.UserPath,
-		AllowedModels:      req.AllowedModels,
-		DefaultModel:       sentOr(req.DefaultModel, stored.DefaultModel),
-		MaxReasoningEffort: sentOr(req.MaxReasoningEffort, stored.MaxReasoningEffort),
-		MaxOutputTokens:    sentOr(req.MaxOutputTokens, stored.MaxOutputTokens),
-		APIAccess:          sentOr(req.APIAccess, stored.APIAccess),
-		Description:        req.Description,
+		UserPath:                  req.UserPath,
+		AllowedModels:             req.AllowedModels,
+		DefaultModel:              sentOr(req.DefaultModel, stored.DefaultModel),
+		MaxReasoningEffort:        sentOr(req.MaxReasoningEffort, stored.MaxReasoningEffort),
+		CapDefaultReasoningEffort: sentOr(req.CapDefaultReasoningEffort, stored.CapDefaultReasoningEffort),
+		MaxOutputTokens:           sentOr(req.MaxOutputTokens, stored.MaxOutputTokens),
+		APIAccess:                 sentOr(req.APIAccess, stored.APIAccess),
+		Description:               req.Description,
 	}); err != nil {
 		return handleError(c, userWriteError(err))
 	}
@@ -267,6 +270,7 @@ func (h *Handler) userNodes(scope core.AccessScope) []userNodeResponse {
 		node.Description = user.Description
 		node.DefaultModel = user.DefaultModel
 		node.MaxReasoningEffort = user.MaxReasoningEffort
+		node.CapDefaultReasoningEffort = user.CapDefaultReasoningEffort
 		node.MaxOutputTokens = user.MaxOutputTokens
 		node.APIAccess = user.APIAccess
 		if len(user.AllowedModels) > 0 {

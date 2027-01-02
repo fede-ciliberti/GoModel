@@ -1010,14 +1010,14 @@ nie mają części wspólnej. `configured` ma wartość `false` dla węzłów wy
 lub potomków; `managed: true` oznacza polityki zadeklarowane w konfiguracji,
 które są tu tylko do odczytu (`409`, kod `user_managed`).
 
-`PUT /admin/users` przyjmuje `{"user_path": "/acme/eng", "allowed_models": ["anthropic/*"], "default_model": "anthropic/claude-sonnet-4-6", "max_reasoning_effort": "medium", "max_output_tokens": 8000, "description": "..."}`
+`PUT /admin/users` przyjmuje `{"user_path": "/acme/eng", "allowed_models": ["anthropic/*"], "default_model": "anthropic/claude-sonnet-4-6", "max_reasoning_effort": "medium", "cap_default_reasoning_effort": true, "max_output_tokens": 8000, "description": "..."}`
 i zwraca zaktualizowane drzewo. Wywołanie zastępuje `allowed_models` i `description` węzła: pominięte z nich
 jest czyszczone. `default_model`,
-`max_reasoning_effort` i `max_output_tokens` to polityka requestów węzła, a pominięte z tych pól (albo `null`)
-zachowuje wartość; klient, który ich nie wysyła, nie zniesie więc limitu, zapisując węzeł. Wyślij `""` albo `0`,
+`max_reasoning_effort`, `cap_default_reasoning_effort` i `max_output_tokens` to polityka requestów węzła, a pominięte z tych pól (albo `null`)
+zachowuje wartość; klient, który ich nie wysyła, nie zniesie więc limitu, zapisując węzeł. Wyślij `""`, `false` albo `0`,
 aby wyczyścić pole. Węzeł w
 `GET /admin/users` ma w tych polach własne wartości, a w `request_policy` wartości obowiązujące po
-połączeniu z przodkami, każdą ze ścieżką, z której pochodzi (np. `max_output_tokens_from`).
+połączeniu z przodkami, każdą ze ścieżką, z której pochodzi (np. `max_output_tokens_from`; `cap_default_reasoning_effort` łączy się przez logiczne OR po przodkach).
 `api_access` to [limit dostępu do API](/pl/features/users#limit-dostępu-do-api) węzła: wpisy, które przyjmuje
 lista klucza, bez `admin`. Pominięte zachowuje wartość w ten sam sposób, a `[]` je czyści; `api_access_limits`
 na węźle wymienia obowiązujące na nim listy, od korzenia, każdą z jej `user_path`.

@@ -13166,6 +13166,59 @@ const docTemplate = `{
                 }
             }
         },
+        "core.ModelBehavior": {
+            "type": "object",
+            "properties": {
+                "chat_tools_require_no_reasoning": {
+                    "type": "boolean"
+                },
+                "default_reasoning_effort": {
+                    "type": "string"
+                },
+                "explicit_prompt_cache": {
+                    "type": "boolean"
+                },
+                "forced_tool_choice": {
+                    "type": "boolean"
+                },
+                "max_stop_sequences": {
+                    "type": "integer"
+                },
+                "mid_turn_system_messages": {
+                    "type": "boolean"
+                },
+                "min_thinking_budget": {
+                    "type": "integer"
+                },
+                "prompt_cache_min_tokens": {
+                    "type": "integer"
+                },
+                "reasoning_efforts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "reasoning_format_parsed": {
+                    "type": "boolean"
+                },
+                "sampling": {
+                    "type": "string"
+                },
+                "stop_sequences": {
+                    "type": "string"
+                },
+                "thinking_mode": {
+                    "type": "string"
+                },
+                "thinking_style": {
+                    "type": "string"
+                },
+                "uses_max_completion_tokens": {
+                    "type": "boolean"
+                }
+            }
+        },
         "core.ModelCategory": {
             "type": "string",
             "enum": [
@@ -13190,6 +13243,9 @@ const docTemplate = `{
         "core.ModelMetadata": {
             "type": "object",
             "properties": {
+                "behavior": {
+                    "$ref": "#/definitions/core.ModelBehavior"
+                },
                 "capabilities": {
                     "type": "object",
                     "additionalProperties": {
@@ -13211,6 +13267,12 @@ const docTemplate = `{
                 "display_name": {
                     "type": "string"
                 },
+                "endpoints": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "family": {
                     "type": "string"
                 },
@@ -13222,6 +13284,9 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "owned_by": {
+                    "type": "string"
                 },
                 "pricing": {
                     "$ref": "#/definitions/core.ModelPricing"
@@ -13268,11 +13333,17 @@ const docTemplate = `{
                 "cache_write_per_mtok": {
                     "type": "number"
                 },
+                "cached_input_image_per_mtok": {
+                    "type": "number"
+                },
                 "cached_input_per_mtok": {
                     "type": "number"
                 },
                 "currency": {
                     "type": "string"
+                },
+                "input_image_per_mtok": {
+                    "type": "number"
                 },
                 "input_per_image": {
                     "type": "number"
@@ -13406,6 +13477,9 @@ const docTemplate = `{
                 },
                 "rank": {
                     "type": "integer"
+                },
+                "score": {
+                    "type": "number"
                 }
             }
         },

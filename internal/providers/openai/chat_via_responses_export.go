@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // ResponsesUpstream is the Responses surface ChatViaResponses serves a chat
@@ -19,12 +20,13 @@ type ResponsesUpstream interface {
 type ChatViaResponsesOptions struct {
 	// ProviderName names the provider in values clients see and error mapping.
 	ProviderName string
-	// DisableModelPolicy turns off the OpenAI model-name policy: the reasoning
+	// DisableModelPolicy turns off the OpenAI model policy: the reasoning
 	// effort travels without supportedEffort and temperature/top_p are not
-	// filtered by model-name heuristics. Callers that already own their effort
+	// filtered by the model's traits. Callers that already own their effort
 	// policy (for example OpenCode Go) set it so an effort they normalized is
-	// not remapped a second time. A summary-only reasoning request is then kept
-	// for any model name.
+	// not remapped a second time, and apply the caller's ceiling themselves
+	// after their adapter. A summary-only reasoning request is then kept for
+	// any model name.
 	DisableModelPolicy bool
 }
 
@@ -39,11 +41,11 @@ func ChatViaResponses(ctx context.Context, upstream ResponsesUpstream, req *core
 
 // ChatViaResponsesWithOptions is ChatViaResponses with translation options.
 func ChatViaResponsesWithOptions(ctx context.Context, upstream ResponsesUpstream, req *core.ChatRequest, opts ChatViaResponsesOptions) (*core.ChatResponse, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := takeStopSequencesWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	responsesReq, err := responsesOnlyRequest(req, opts)
+	responsesReq, err := responsesOnlyRequestWithOptions(ctx, req, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -68,11 +70,11 @@ func StreamChatViaResponses(ctx context.Context, upstream ResponsesUpstream, req
 // StreamChatViaResponsesWithOptions is StreamChatViaResponses with translation
 // options.
 func StreamChatViaResponsesWithOptions(ctx context.Context, upstream ResponsesUpstream, req *core.ChatRequest, opts ChatViaResponsesOptions) (io.ReadCloser, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := takeStopSequencesWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	responsesReq, err := responsesOnlyRequest(req, opts)
+	responsesReq, err := responsesOnlyRequestWithOptions(ctx, req, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -88,12 +90,20 @@ func StreamChatViaResponsesWithOptions(ctx context.Context, upstream ResponsesUp
 	return stream, nil
 }
 
-// responsesOnlyRequest translates a chat request for a Responses-only model.
-func responsesOnlyRequest(req *core.ChatRequest, opts ChatViaResponsesOptions) (*core.ResponsesRequest, error) {
+// responsesOnlyRequestWithOptions translates a chat request for a
+// Responses-only model. A caller with DisableModelPolicy already normalized the
+// effort and bounded it within the ceiling after its own adapter, so the
+// OpenAI policy's ceiling is not applied a second time.
+func responsesOnlyRequestWithOptions(ctx context.Context, req *core.ChatRequest, opts ChatViaResponsesOptions) (*core.ResponsesRequest, error) {
 	if req == nil {
 		return nil, core.NewInvalidRequestError("chat request is required", nil)
 	}
-	out, err := chatToResponsesRequestWithOptions(req, opts)
+	if !opts.DisableModelPolicy {
+		req = providers.ChatWithinEffortCeiling(ctx, req, func(candidate *core.ChatRequest) string {
+			return sentEffortWithContext(ctx, candidate)
+		})
+	}
+	out, err := chatToResponsesRequestWithContextAndOptions(ctx, req, opts)
 	if err != nil {
 		return nil, core.NewInvalidRequestError(
 			"model "+req.Model+" is served only through the Responses API and this chat request cannot be translated to it exactly; send it to /v1/responses instead",
