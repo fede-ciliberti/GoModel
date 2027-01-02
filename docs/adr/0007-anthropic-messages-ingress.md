@@ -52,6 +52,13 @@ Because every provider already implements `ChatCompletion`/`StreamChatCompletion
 works for **all providers** with no provider-specific code. There are **no changes** to
 `internal/gateway`, `internal/providers`, `internal/usage`, or `internal/auditlog`.
 
+**Amended (native Anthropic fast path).** When a `/v1/messages` request resolves to the
+`anthropic` provider and no canonical-pipeline feature is required (no prompt/response/stream
+guardrail plugins, response cache, failover targets, forced request overrides, or unsigned
+replayed thinking blocks), `dispatchMessagesNative` skips `core.ChatRequest` translation and
+forwards the Anthropic body natively while still enforcing model routing, admission, usage/log
+recording, and `user_path` ceilings.
+
 ### Package layout
 
 A new, isolated package `internal/anthropicapi` owns the dialect and depends only on
@@ -154,12 +161,20 @@ end to end, including request-validation and upstream errors.
 
 ### Negative / Mitigations
 
-- **Lossy round-trip to the Anthropic provider.** A `/v1/messages` request routed *to* the
-  Anthropic provider is translated Anthropic → `core.ChatRequest` → Anthropic. Prompt-cache
-  controls survive on supported request, system/content, custom-tool, and tool-history
-  locations, but thinking signatures and server tools do not. Mitigation: clients needing
-  byte-exact Anthropic fidelity can still use the `/p/anthropic/v1/messages` passthrough. A future optimization
-  could add an Anthropic → Anthropic fast path that skips the canonical hop.
+- **Lossy round-trip to the Anthropic provider (amended: native fast path and signed thinking
+  replay).** When guardrail plugins, response caching, failover, forced request overrides, or
+  unsigned replayed thinking blocks force the canonical Anthropic → `core.ChatRequest` →
+  Anthropic path, prompt-cache controls survive on supported locations and signed `thinking` /
+  `redacted_thinking` blocks round-trip through `extra_content.anthropic.thinking_blocks`,
+  whereas unsigned thinking blocks are dropped and server tools are rejected with `400`. When
+  none of those canonical-pipeline conditions apply, `dispatchMessagesNative` forwards the
+  Anthropic request natively with `user_path` ceilings; under
+  [ADR-0020](0020-json-member-uniqueness-and-casing.md) (once its unified validator rollout
+  replaces `withSingleLimits`), duplicate or re-cased protocol/control members are rejected
+  with a descriptive `400` rather than folded. Clients needing unmanaged byte-for-byte
+  Anthropic access can also use `/p/anthropic/v1/messages` (subject to the same
+  [ADR-0020](0020-json-member-uniqueness-and-casing.md) member-uniqueness policy once
+  rolled out).
 - **count_tokens is an estimate** for providers without a counting endpoint, typically within
   ~10% of a tokenizer-exact count on ordinary traffic, and is not model-specific. Raw base64 in
   text stays under-counted. Mitigation: documented clearly; Anthropic models are counted

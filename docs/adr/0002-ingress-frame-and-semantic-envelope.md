@@ -119,6 +119,7 @@ The streamed response is not part of `RequestSnapshot`. If the gateway needs str
 - do not require every endpoint to have a rich semantic envelope
 - do not mutate the ingress frame
 - do not force opaque requests into fake canonical schemas
+- preserving raw bytes in `RequestSnapshot` is for audit fidelity and unambiguous passthrough; under [ADR-0020](0020-json-member-uniqueness-and-casing.md) (rollout tracked there), exact duplicate JSON member names at any depth and case-folded collisions or re-cased known fields on protocol/control objects must be rejected with a descriptive `400` rather than forwarded, while case-distinct keys in opaque user-keyed dictionaries remain valid
 
 ## Consequences
 
